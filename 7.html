@@ -25,6 +25,9 @@ h1{font-size:1.5rem;margin:0;font-weight:700;letter-spacing:-.02em}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
 .sw{position:relative;margin-bottom:10px}
 .sw .card{position:relative;z-index:1;touch-action:pan-y;transition:transform .35s cubic-bezier(.22,1,.36,1)}
+.sw .card.completed-today{background:color-mix(in srgb,var(--c) 24%,#0e0e0e);border-color:var(--c);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 28%,transparent)}
+.sw.archived-card .card{background:color-mix(in srgb,var(--c) 10%,#0e0e0e);border-color:color-mix(in srgb,var(--c) 55%,#222)}
+.sw.archived-card details.d>summary{display:none}
 .sw.open,.sw.pd{--p:1}
 .del{position:absolute;right:0;top:0;bottom:0;width:76px;display:flex;border-radius:0 16px 16px 0;overflow:hidden;opacity:var(--p,0);transition:opacity .08s linear}
 .del{background:linear-gradient(90deg,#b91c1c,#ef4444)}
@@ -791,27 +794,45 @@ if(a.goal>0){
 return '<div class="detail-progress"><div class="detail-progress-head"><span>Priebeh</span><b>'+p+' %</b></div><div class="detail-progress-track"><i style="width:'+p+'%"></i></div>'+(rt?'<div class="detail-progress-meta">'+esc(rt)+'</div>':'')+'</div>';
 }
 
-function card(a,now){
-var id=a.id,d=cnt(a,now),p=pct(a,now),st=streak(a,now),h=a.history;
+function completionDate(a){
+ // The first day on which a configured day-count goal is reached.
+ if(a.goal>0){var n=0,last=a.end||todayStr();if(last>todayStr())last=todayStr();for(var d=a.start;d<=last;d=addDays(d,1)){if(!isScheduled(a,d))continue;var v=a.done[d];if(v===false)continue;if(v!==undefined||(a.frequency!=="manual"&&a.auto!==false&&autoDue(d,todayStr())))n++;if(n+a.base>=a.goal)return d;}}
+ // A dated activity completes on its final planned day, then archives the following day.
+ if(a.end&&a.end<=todayStr())return a.end;
+ return null;
+}
+function autoArchiveCompleted(now){
+ var changed=false;
+ items.forEach(function(a){if(a.ended)return;var doneOn=completionDate(a);if(doneOn&&now>doneOn){
+  var already=(a.history||[]).some(function(h){return h.type==="auto-end"&&h.end===doneOn;});
+  if(!already)a.history.push({start:a.start,end:doneOn,days:cnt(a,doneOn),pct:pct(a,doneOn),type:"auto-end"});
+  a.ended=true;changed=true;
+ }});
+ if(changed)save();
+}
+function card(a,now,archived){
+archived=!!archived;var id=a.id,d=cnt(a,now),p=pct(a,now),st=streak(a,now),h=a.history;
 var rt="";if(a.goal>0){var gl=a.goal-d;rt=(gl>0?'zostáva '+gl+' '+dni(gl):'cieľ splnený 🎉')+(a.end?' · do '+fmt(a.end):'')}else if(a.end){var left=diff(now,a.end);rt=(left>0?'zostáva '+left+' '+dni(left):'termín uplynul')+' · do '+fmt(a.end)}
 var today="";
 var isP=function(k){return pend&&pend.id===id&&pend.act===k};
 var pd=isP("del")&&pend.src==="sw";
 var cfm=function(txt,okTxt,cls){return '<div class="col"><span class="cf">'+txt+'</span><div class="r">'+B("yes",okTxt,cls)+B("no","Zrušiť")+'</div></div>'};
-var acts=isP("reset")?cfm("Resetovať? Aktuálny priebeh sa uloží do histórie a začne sa odznova.","Áno, resetovať"):isP("end")?cfm("Ukončiť aktivitu? Uloží sa do ukončených aktivít.","Áno, ukončiť"):(isP("del")&&!pd)?cfm("Odstrániť aktivitu aj s históriou?","Áno, odstrániť","danger"):'<div class="r">'+B("reset","Resetovať")+B("end","Ukončiť")+B("del","Odstrániť","danger")+'</div>';
+var acts=archived?"":(isP("reset")?cfm("Resetovať? Aktuálny priebeh sa uloží do histórie a začne sa odznova.","Áno, resetovať"):isP("end")?cfm("Ukončiť aktivitu? Uloží sa do ukončených aktivít.","Áno, ukončiť"):(isP("del")&&!pd)?cfm("Odstrániť aktivitu aj s históriou?","Áno, odstrániť","danger"):'<div class="r">'+B("reset","Resetovať")+B("copy","Kopírovať")+B("end","Ukončiť")+B("del","Odstrániť","danger")+'</div>');
 var cd=COLORS.map(function(c){return '<button type="button" class="dot'+(c===a.color?" on":"")+'" style="--c:'+c+'" data-a="col" data-c="'+c+'" aria-label="farba"></button>'}).join("");
 var op=function(k){return openIds[k]?" open":""};
 var G=function(k,title,body){return '<details class="n" data-k="'+id+k+'"'+op(id+k)+'><summary>'+title+'</summary><div class="in">'+body+'</div></details>'};
 var freqLabel=a.frequency==="custom"?a.frequencyDays.map(function(v){return ["","Po","Ut","St","Št","Pi","So","Ne"][v]}).join(", "):(a.frequency==="manual"?"Vlastná":"Denne");
 var detailTab=detailTabs[id]||"overview";
 var editPanel="";if(detailTab==="edit")editPanel='<form class="col edit-activity-form" data-edit-form novalidate><label>Názov<span class="fld"><input type="text" class="en" maxlength="60" value="'+esc(a.name)+'"></span></label><div class="row"><label>Začiatok<span class="fld"><input type="date" class="es" value="'+a.start+'"></span></label><label>Koniec<span class="fld"><input type="date" class="ee" value="'+(a.end||"")+'" aria-label="Dátum konca"></span><span class="date-hint">Dátum konca musí byť po dátume začiatku.</span></label></div><div class="freq-box"><div class="freq-label">Opakovanie</div><div class="freq-toggle e-frequency-toggle"><button type="button" data-frequency="daily" class="'+(a.frequency==="daily"?"on":"")+'">Denne</button><button type="button" data-frequency="custom" class="'+(a.frequency==="custom"?"on":"")+'">Vybrané dni</button><button type="button" data-frequency="manual" class="'+(a.frequency==="manual"?"on":"")+'">Vlastná</button></div><select class="efrequency" hidden><option value="daily"'+(a.frequency==="daily"?" selected":"")+'>Denne</option><option value="custom"'+(a.frequency==="custom"?" selected":"")+'>Vybrané dni</option><option value="manual"'+(a.frequency==="manual"?" selected":"")+'>Vlastná</option></select><div class="freq-days e-frequency-days"'+(a.frequency==="custom"?"":" hidden")+'>'+["Po","Ut","St","Št","Pi","So","Ne"].map(function(day,i){var v=i+1;return '<label><input type="checkbox" class="efday" value="'+v+'"'+(a.frequencyDays.indexOf(v)>=0?" checked":"")+'><span>'+day+'</span></label>'}).join("")+'</div></div><label>Kategória<span class="fld"><input type="text" class="ec" maxlength="24" list="cats" value="'+esc(a.cat||"")+'"></span></label><label>Poznámka<span class="fld"><input type="text" class="an" maxlength="140" placeholder="Poznámka k aktivite" value="'+esc(a.note||"")+'"></span></label><label>Cieľ (počet dní)<span class="fld"><input type="number" class="eg" min="1" inputmode="numeric" value="'+(a.goal||"")+'"></span></label><label class="tg"><input type="checkbox" class="eauto"'+(a.auto!==false&&a.frequency!=="manual"?" checked":"")+(a.frequency==="manual"?" disabled":"")+'> Automaticky označiť plánované dni ako splnené</label>'+(a.frequency==="manual"?'<span class="auto-help">Pri frekvencii Vlastná sa dni označujú výhradne manuálne, preto automatické počítanie nie je dostupné.</span>':"")+'<div><div class="cl">Farba</div><div class="dots">'+cd+'</div></div></form>';
-var overviewPanel=activityProgressDetail(a,now)+'<div class="detail-summary"><div class="detail-stat"><b>'+freqLabel+'</b><span>Frekvencia</span></div><div class="detail-stat"><b>'+fmt(a.start)+'</b><span>Začiatok</span></div></div>'+(a.note?'<div class="detail-note"><div class="meta">Poznámka k aktivite</div><div class="sm">'+esc(a.note)+'</div></div>':'');
-var detail='<div class="detail-tabs"><button type="button" data-detail-tab="overview" class="'+(detailTab==="overview"?"on":"")+'">Info</button><button type="button" data-detail-tab="calendar" class="'+(detailTab==="calendar"?"on":"")+'">Kalendár</button><button type="button" data-detail-tab="edit" class="'+(detailTab==="edit"?"on":"")+'">Upraviť</button></div><div class="detail-panel" data-detail-panel="overview"'+(detailTab==="overview"?"":" hidden")+'>'+overviewPanel+'</div><div class="detail-panel" data-detail-panel="calendar"'+(detailTab==="calendar"?"":" hidden")+'>'+(detailTab==="calendar"?cal(a,now):"")+'</div><div class="detail-panel" data-detail-panel="edit"'+(detailTab==="edit"?"":" hidden")+'>'+(detailTab==="edit"?editPanel+'<div class="sec">'+acts+'</div>':"")+'</div>';
+var archivedActions=archived?(pend&&pend.id===id&&pend.src==="end"?'<div class="col"><span class="cf">Odstrániť aktivitu aj s históriou?</span><div class="r">'+B("yes","Áno, odstrániť","danger")+B("no","Zrušiť")+'</div></div>':'<div class="r archived-actions">'+B("restore","Obnoviť aktivitu")+B("edel","Odstrániť","danger")+'</div>'):"";
+var overviewPanel=activityProgressDetail(a,now)+'<div class="detail-summary"><div class="detail-stat"><b>'+freqLabel+'</b><span>Frekvencia</span></div><div class="detail-stat"><b>'+fmt(a.start)+'</b><span>Začiatok</span></div></div>'+(a.note?'<div class="detail-note"><div class="meta">Poznámka k aktivite</div><div class="sm">'+esc(a.note)+'</div></div>':'')+archivedActions;
+var detail='<div class="detail-tabs"><button type="button" data-detail-tab="overview" class="'+(detailTab==="overview"?"on":"")+'">Info</button><button type="button" data-detail-tab="calendar" class="'+(detailTab==="calendar"?"on":"")+'">Kalendár</button>'+(archived?"":'<button type="button" data-detail-tab="edit" class="'+(detailTab==="edit"?"on":"")+'">Upraviť</button>')+'</div><div class="detail-panel" data-detail-panel="overview"'+(detailTab==="overview"?"":" hidden")+'>'+overviewPanel+'</div><div class="detail-panel" data-detail-panel="calendar"'+(detailTab==="calendar"?"":" hidden")+'>'+(detailTab==="calendar"?cal(a,now):"")+'</div><div class="detail-panel" data-detail-panel="edit"'+(detailTab==="edit"?"":" hidden")+'>'+(detailTab==="edit"?editPanel+'<div class="sec">'+acts+'</div>':"")+'</div>';
 
-return '<div class="sw'+(pd?' pd':'')+'" data-id="'+id+'"><div class="del">'+(pd?'<button data-a="yes">Áno</button><button data-a="no">Nie</button>':TRASH)+'</div><div class="card'+(flash===id?' flash':'')+'" style="--c:'+a.color+'"><div class="top"><button type="button" class="drag-handle" data-drag="activity" aria-label="Zmeniť poradie aktivity">⠿</button><div style="flex:1;min-width:0"><div class="name">'+esc(a.name)+'</div><div class="meta activity-meta"><span class="activity-category">'+[a.cat?esc(a.cat):"",now<a.start?"ešte nezačala":"",st?'<span class="streak-badge"><svg class="streak-flame" viewBox="0 0 24 28" aria-hidden="true"><path class="flame-outer" d="M13.2 1.5c.8 4.1-1.1 5.7-3 8.1C8.8 7.8 8.9 6.1 9.1 4.9 5.2 8.1 2.8 12 3.1 17c.3 5.3 4.1 9.3 9 9.3s8.8-3.8 8.8-8.8c0-5.1-3.1-10.8-7.7-16z"/><path class="flame-inner" d="M12.6 12.1c.2 2.1-1.1 3.1-2 4.5-.7 1.1-.8 2-.5 3.1.4 1.5 1.5 2.4 2.9 2.4 1.8 0 3-1.4 3-3.2 0-2.2-1.3-4.7-3.4-6.8z"/></svg><b class="streak-count">'+st+'</b></span>':""].filter(Boolean).join(" · ")+'</span></div></div><div class="r day-count"><div class="big'+(isDone(a,now,now)?'':' muted')+'">'+d+'<small>'+dni(d)+'</small></div>'+CK(a,now)+'</div></div>'+today
+return '<div class="sw'+(archived?' archived-card ':'')+(pd?' pd':'')+'" data-id="'+id+'"><div class="del">'+(pd?'<button data-a="yes">Áno</button><button data-a="no">Nie</button>':(archived?'<button data-a="edel" aria-label="Odstrániť">×</button>':TRASH))+'</div><div class="card'+(flash===id?' flash':'')+(completionDate(a)===now?' completed-today':'')+'" style="--c:'+a.color+'"><div class="top"><button type="button" class="drag-handle" data-drag="activity" aria-label="Zmeniť poradie aktivity">⠿</button><div style="flex:1;min-width:0"><div class="name">'+esc(a.name)+'</div><div class="meta activity-meta"><span class="activity-category">'+[a.cat?esc(a.cat):"",now<a.start?"ešte nezačala":"",st?'<span class="streak-badge"><svg class="streak-flame" viewBox="0 0 24 28" aria-hidden="true"><path class="flame-outer" d="M13.2 1.5c.8 4.1-1.1 5.7-3 8.1C8.8 7.8 8.9 6.1 9.1 4.9 5.2 8.1 2.8 12 3.1 17c.3 5.3 4.1 9.3 9 9.3s8.8-3.8 8.8-8.8c0-5.1-3.1-10.8-7.7-16z"/><path class="flame-inner" d="M12.6 12.1c.2 2.1-1.1 3.1-2 4.5-.7 1.1-.8 2-.5 3.1.4 1.5 1.5 2.4 2.9 2.4 1.8 0 3-1.4 3-3.2 0-2.2-1.3-4.7-3.4-6.8z"/></svg><b class="streak-count">'+st+'</b></span>':""].filter(Boolean).join(" · ")+'</span></div></div><div class="r day-count"><div class="big'+(isDone(a,now,now)?'':' muted')+'">'+d+'<small>'+dni(d)+'</small></div>'+CK(a,now)+'</div></div>'+today
 +'<details class="d" data-k="'+id+'"'+op(id)+'><summary>Detail aktivity</summary><div class="dc">'+detail+'</div></details></div></div>'}
 function render(){
 var now=todayStr(),box=document.getElementById("list");
+autoArchiveCompleted(now);
 box.querySelectorAll("details[data-k]").forEach(function(d){
 var key=d.getAttribute("data-k");
 openIds[key]=d.open;
@@ -834,8 +855,7 @@ document.getElementById("cats").innerHTML=cats.map(function(c){return '<option v
 var fl=function(a,end){if(S.cat==="__done")return !end&&now>=a.start&&isDone(a,now,now);return !S.cat||a.cat===S.cat};
 var act=items.filter(function(a){return !a.ended&&fl(a)}),en=items.filter(function(a){return a.ended&&fl(a,true)});
 var h=act.length?act.map(function(a){return card(a,now)}).join(""):'<div class="empty">'+(S.cat?'Žiadne aktivity v tomto filtri.':'Zatiaľ žiadne aktivity. Pridaj prvú tlačidlom ＋.')+'</div>';
-if(en.length)h+='<div class="card"><details class="d" data-k="ended" style="margin-top:0"'+(openIds.ended?" open":"")+'><summary>🏁 Ukončené aktivity ('+en.length+')</summary><div style="margin-top:12px">'+en.map(function(a){var l=a.history[a.history.length-1]||{},cf=pend&&pend.id===a.id&&pend.src==="end";
-return '<div class="er" data-id="'+a.id+'" style="--c:'+a.color+'"><div><div class="name">'+esc(a.name)+'</div><div class="meta">'+fmt(l.start||a.start)+' – '+fmt(l.end||a.start)+' · <b>'+(l.days||0)+' '+dni(l.days||0)+'</b>'+(l.pct!=null?' · '+l.pct+' %':'')+(a.history.length>1?' · '+(a.history.length-1)+'× reset':'')+'</div></div><div class="r">'+(cf?B("yes","Zmazať","danger")+B("no","Zrušiť"):B("restore","Obnoviť")+B("edel","Zmazať","danger"))+'</div></div>'}).join("")+'</div></details></div>';
+if(en.length)h+='<div class="card"><details class="d" data-k="ended" style="margin-top:0"'+(openIds.ended?" open":"")+'><summary>🏁 Ukončené aktivity ('+en.length+')</summary><div style="margin-top:12px">'+en.map(function(a){return card(a,now,true)}).join("")+'</div></details></div>';
 box.innerHTML=h;flash=null}
 function renderOne(id){var old=list.querySelector('.sw[data-id="'+id+'"]'),a=items.filter(function(x){return x.id===id})[0];
 if(!old||!a){render();return}
@@ -1276,10 +1296,17 @@ var calendarPanel=c.querySelector('[data-detail-panel="calendar"]');
 if(calendarPanel)calendarPanel.innerHTML=cal(a,now);
 return;
 }
-else if(act==="trash")pend={id:id,act:"del",src:"sw"};
+else if(act==="copy"){
+ var clone={};Object.keys(a).forEach(function(k){clone[k]=a[k]});
+ clone.id="a"+Date.now()+Math.floor(Math.random()*1e6);clone.name=(a.name.replace(/ copy(?: \(\d+\))?$/i,"")+" copy");
+ var baseName=clone.name,n=2;while(items.some(function(x){return x.name===clone.name})){clone.name=baseName+" ("+n+")";n++;}
+ clone.start=now;clone.end=(a.end&&a.end>=now)?a.end:null;clone.done={};clone.notes={};clone.history=[];clone.base=0;clone.ended=false;clone.sort_order=0;
+ items.unshift(clone);save();forced=[clone.id];toast("Aktivita skopírovaná");full=true;
+ }
+ else if(act==="trash")pend={id:id,act:"del",src:"sw"};
 else if(act==="reset"||act==="del"||act==="end"){pend={id:id,act:act,src:"set"};forced=[id,id+"z"]}
 else if(act==="col"){a.color=t.getAttribute("data-c");save()}
-else if(act==="restore"){full=true;a.ended=false;var lh=a.history[a.history.length-1];if(lh&&lh.type==="end")a.history.pop();save()}
+else if(act==="restore"){full=true;a.ended=false;var lh=a.history[a.history.length-1];if(lh&&(lh.type==="end"||lh.type==="auto-end"))a.history.pop();save()}
 else if(act==="edel")pend={id:id,act:"del",src:"end"};
 else if(act==="no")pend=null;
 else if(act==="yes"&&pend&&pend.id===id){
