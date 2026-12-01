@@ -863,7 +863,8 @@ var mainDetail=old.querySelector("details.d");
 // Do not carry the Edit tab across a closed detail into its next opening.
 if(!mainDetail||!mainDetail.open)detailTabs[id]="overview";
 old.querySelectorAll("details[data-k]").forEach(function(d){openIds[d.getAttribute("data-k")]=d.open});
-var tmp=document.createElement("div");tmp.innerHTML=card(a,todayStr());old.replaceWith(tmp.firstChild);flash=null}
+var wasArchived=old.classList.contains("archived-card");
+var tmp=document.createElement("div");tmp.innerHTML=card(a,todayStr(),wasArchived);old.replaceWith(tmp.firstChild);flash=null}
 function closeAll(){[].forEach.call(document.querySelectorAll("#v-wl details[data-wk]"),function(o){o.open=false});if(typeof closeListsForms==="function")closeListsForms();wPend=null;[].forEach.call(list.querySelectorAll("details[data-k]:not([data-k=ended])"),function(o){o.open=false});origY={};prevY={};pend=null;forced=[]}
 function keepY(fn){var y=window.scrollY;fn();window.scrollTo(0,y)}
 function chipClick(ev){if(ev.target.closest("[data-menu]")){closeAll();keepY(function(){catOpen=!catOpen;render()});return}var b=ev.target.closest("[data-cat]");if(!b)return;var v=b.getAttribute("data-cat");closeAll();keepY(function(){S.cat=(v&&v===S.cat)?"":v;catOpen=false;render()})}
@@ -1142,12 +1143,14 @@ var panel=cardEl.querySelector('[data-detail-panel="'+which+'"]');
 if(!panel||panel.childElementCount)return;
 var activity=items.find(function(x){return String(x.id)===String(id)});
 if(!activity)return;
+var archived=cardEl.classList.contains("archived-card");
+var previous=detailTabs[id];
 detailTabs[id]=which;
 var holder=document.createElement("div");
-holder.innerHTML=card(activity,todayStr());
+holder.innerHTML=card(activity,todayStr(),archived);
 var source=holder.querySelector('[data-detail-panel="'+which+'"]');
 if(source)panel.innerHTML=source.innerHTML;
-detailTabs[id]=which;
+detailTabs[id]=which||previous;
 }
 function activateDetailTab(cardEl,id,which){
 if(!cardEl)return;
@@ -1306,7 +1309,17 @@ else if(act==="copy"){
  else if(act==="trash")pend={id:id,act:"del",src:"sw"};
 else if(act==="reset"||act==="del"||act==="end"){pend={id:id,act:act,src:"set"};forced=[id,id+"z"]}
 else if(act==="col"){a.color=t.getAttribute("data-c");save()}
-else if(act==="restore"){full=true;a.ended=false;var lh=a.history[a.history.length-1];if(lh&&(lh.type==="end"||lh.type==="auto-end"))a.history.pop();save()}
+else if(act==="restore"){
+ full=true;
+ var lh=a.history&&a.history.length?a.history[a.history.length-1]:null;
+ a.ended=false;
+ // A goal-completed activity would otherwise be archived again immediately on render.
+ // Resume it as a fresh run while keeping the completion event in its history.
+ if(lh&&lh.type==="auto-end"&&a.goal>0){a.start=now;a.done={};a.base=0;}
+ // An expired planned end date must not instantly re-archive a restored activity.
+ if(a.end&&a.end<now)a.end=null;
+ save();
+}
 else if(act==="edel")pend={id:id,act:"del",src:"end"};
 else if(act==="no")pend=null;
 else if(act==="yes"&&pend&&pend.id===id){
